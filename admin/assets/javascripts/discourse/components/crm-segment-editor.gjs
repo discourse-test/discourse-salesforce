@@ -27,7 +27,6 @@ import { providerIcon } from "discourse/plugins/discourse-salesforce/discourse/l
 
 const PREFIX = "salesforce.guided_sync.segments";
 const PREVIEW_DELAY = 300;
-const PREVIEW_USERNAMES = 8;
 
 export default class CrmSegmentEditor extends Component {
   @service a11y;
@@ -70,11 +69,16 @@ export default class CrmSegmentEditor extends Component {
     ];
   }
 
-  get selectedGroups() {
-    const group = this.groups.find(
-      (item) => String(item.id) === String(this.segment.group_id)
+  get selectedGroupName() {
+    return (
+      this.groups.find(
+        (group) => String(group.id) === String(this.segment.group_id)
+      )?.name ?? i18n(`${PREFIX}.choose_group`)
     );
-    return group ? [group] : [];
+  }
+
+  get syncGroups() {
+    return this.groups.filter((group) => !group.automatic);
   }
 
   get selectedFlairGroups() {
@@ -134,14 +138,18 @@ export default class CrmSegmentEditor extends Component {
     if (!this.preview) {
       return null;
     }
-    return {
-      summary: i18n(`${PREFIX}.preview`, {
-        count: this.preview.count,
-        total: this.preview.total,
-      }),
-      usernames: this.preview.usernames.join(", "),
-      more: Math.max(0, this.preview.count - PREVIEW_USERNAMES),
-    };
+    let summary;
+    if (this.preview.total === 0) {
+      summary = i18n(`${PREFIX}.preview_no_crm_data`);
+    } else if (this.preview.count === 0) {
+      summary = i18n(`${PREFIX}.preview_no_matches`);
+    } else {
+      summary = i18n(`${PREFIX}.preview`, {
+        count: this.preview.total,
+        matched: this.preview.count,
+      });
+    }
+    return { summary };
   }
 
   get properties() {
@@ -193,19 +201,10 @@ export default class CrmSegmentEditor extends Component {
   }
 
   @action
-  async createGroup(menu) {
-    await menu.close();
+  createGroup() {
     this.modal.show(CrmCreateGroupModal, {
       model: { onCreated: this.groupCreated },
     });
-  }
-
-  @action
-  async findGroups(query) {
-    const term = (query || "").toLowerCase();
-    return this.groups.filter(
-      (group) => !group.automatic && group.name.toLowerCase().includes(term)
-    );
   }
 
   @action
@@ -234,15 +233,15 @@ export default class CrmSegmentEditor extends Component {
   @action
   groupCreated(group) {
     this.createdGroups = [...this.createdGroups, group];
-    this.selectGroups([group]);
+    this.selectGroup(group.id);
     this.a11y.announce(
       i18n("salesforce.guided_sync.group_created", { name: group.name })
     );
   }
 
   @action
-  selectGroups(groups) {
-    const groupId = groups.at(-1)?.id ?? null;
+  selectGroup(value) {
+    const groupId = value == null ? null : Number(value);
     if (String(groupId) === String(this.segment.group_id)) {
       return;
     }
@@ -272,21 +271,6 @@ export default class CrmSegmentEditor extends Component {
   @action
   needsValue(operatorId) {
     return conditionNeedsValue(operatorId);
-  }
-
-  @action
-  operatorLabel(operatorId) {
-    return this.operators.find((item) => item.id === operatorId)?.label;
-  }
-
-  @action
-  propertyLabel(propertyId) {
-    return (
-      this.properties.find((item) => item.id === propertyId)?.label ||
-      (propertyId
-        ? propertyLabel(propertyId, this.configurationProperties)
-        : i18n(`${PREFIX}.choose_property`))
-    );
   }
 
   @action
@@ -421,7 +405,7 @@ export default class CrmSegmentEditor extends Component {
       />
 
       <Form
-        class="crm-segment-editor__form"
+        class="crm-segment-form"
         @data={{this.formData}}
         @onDirtyCheck={{this.allowNavigation}}
         @onRegisterApi={{this.registerForm}}
@@ -430,19 +414,14 @@ export default class CrmSegmentEditor extends Component {
         @validateOn="submit"
         as |form|
       >
-        <section
-          class="crm-segment-editor__section"
-          aria-labelledby="crm-segment-conditions-title"
+        <form.Section
+          @subtitle={{i18n
+            "salesforce.guided_sync.segments.conditions_description"
+          }}
+          @title={{i18n "salesforce.guided_sync.segments.conditions_title"}}
         >
-          <h3 id="crm-segment-conditions-title">{{i18n
-              "salesforce.guided_sync.segments.conditions_title"
-            }}</h3>
-          <p class="crm-segment-editor__description">{{i18n
-              "salesforce.guided_sync.segments.conditions_description"
-            }}</p>
           {{#if (gt @configurations.length 1)}}
             <form.Field
-              class="crm-segment-editor__configuration"
               @disabled={{@record.id}}
               @format="large"
               @name="configuration_id"
@@ -467,33 +446,12 @@ export default class CrmSegmentEditor extends Component {
                 property=this.missingProperty
               }}</form.Alert>
           {{/if}}
-          <section
-            class="crm-segment-editor__conditions"
+          <form.Container
             id="control-conditions"
-            aria-labelledby="crm-segment-properties-title"
+            @direction="column"
+            @format="full"
+            @title={{i18n "salesforce.guided_sync.segments.conditions"}}
           >
-            <h4 id="crm-segment-properties-title">{{i18n
-                "salesforce.guided_sync.segments.properties_title"
-              }}</h4>
-            <form.Field
-              class="crm-segment-editor__match"
-              @format="full"
-              @name="match"
-              @onSet={{this.setField}}
-              @title={{i18n "salesforce.guided_sync.segments.match"}}
-              @type="radio-group"
-              @validation="required"
-              as |field|
-            >
-              <field.Control class="--inline" as |radioGroup|>
-                <radioGroup.Radio @value="all">{{i18n
-                    "salesforce.guided_sync.segments.match_all"
-                  }}</radioGroup.Radio>
-                <radioGroup.Radio @value="any">{{i18n
-                    "salesforce.guided_sync.segments.match_any"
-                  }}</radioGroup.Radio>
-              </field.Control>
-            </form.Field>
             <form.Collection @name="conditions" as |collection index item|>
               <form.Row data-test-condition={{item.id}} as |row|>
                 <row.Col @size={{4}}>
@@ -503,21 +461,20 @@ export default class CrmSegmentEditor extends Component {
                     @onSet={{fn this.setCondition "property"}}
                     @showTitle={{false}}
                     @title={{i18n "salesforce.guided_sync.segments.property"}}
-                    @type="menu"
+                    @type="select"
                     @validation="required"
                     as |field|
                   >
                     <field.Control
-                      @selection={{this.propertyLabel item.property}}
-                      as |menu|
+                      @nonePlaceholder={{i18n
+                        "salesforce.guided_sync.segments.choose_property"
+                      }}
+                      as |select|
                     >
                       {{#each this.properties key="id" as |property|}}
-                        <menu.Item @value={{property.id}}>
-                          <span class="crm-segment-editor__property-label">
-                            {{property.label}}
-                            <code>{{property.name}}</code>
-                          </span>
-                        </menu.Item>
+                        <select.Option
+                          @value={{property.id}}
+                        >{{property.label}}</select.Option>
                       {{/each}}
                     </field.Control>
                   </collection.Field>
@@ -529,18 +486,15 @@ export default class CrmSegmentEditor extends Component {
                     @onSet={{fn this.setCondition "operator"}}
                     @showTitle={{false}}
                     @title={{i18n "salesforce.guided_sync.segments.operator"}}
-                    @type="menu"
+                    @type="select"
                     @validation="required"
                     as |field|
                   >
-                    <field.Control
-                      @selection={{this.operatorLabel item.operator}}
-                      as |menu|
-                    >
+                    <field.Control as |select|>
                       {{#each this.operators key="id" as |operator|}}
-                        <menu.Item
+                        <select.Option
                           @value={{operator.id}}
-                        >{{operator.label}}</menu.Item>
+                        >{{operator.label}}</select.Option>
                       {{/each}}
                     </field.Control>
                   </collection.Field>
@@ -569,245 +523,215 @@ export default class CrmSegmentEditor extends Component {
                 {{/if}}
                 <row.Col @size={{1}}>
                   <form.Button
-                    class="btn-transparent"
+                    class="btn-transparent crm-segment-editor__remove-condition"
                     data-test-remove-condition={{item.id}}
                     @action={{fn this.removeCondition index}}
                     @icon="trash-can"
+                    @label="delete"
                     @title="salesforce.guided_sync.segments.remove_condition"
                   />
                 </row.Col>
               </form.Row>
             </form.Collection>
-          </section>
-          <DButton
-            class="btn-flat"
-            data-test-add-condition
-            @action={{this.addCondition}}
-            @icon="plus"
-            @label="salesforce.guided_sync.segments.add_condition"
-          />
+            <DButton
+              class="btn-flat"
+              data-test-add-condition
+              @action={{this.addCondition}}
+              @icon="plus"
+              @label="salesforce.guided_sync.segments.add_condition"
+            />
+          </form.Container>
+          <form.Field
+            @format="full"
+            @name="match"
+            @onSet={{this.setField}}
+            @title={{i18n "salesforce.guided_sync.segments.match"}}
+            @type="radio-group"
+            @validation="required"
+            as |field|
+          >
+            <field.Control class="--inline" as |radioGroup|>
+              <radioGroup.Radio @value="all">{{i18n
+                  "salesforce.guided_sync.segments.match_all"
+                }}</radioGroup.Radio>
+              <radioGroup.Radio @value="any">{{i18n
+                  "salesforce.guided_sync.segments.match_any"
+                }}</radioGroup.Radio>
+            </field.Control>
+          </form.Field>
           <div class="crm-segment-editor__preview" data-test-preview>
             {{#if this.previewSummary}}
-              <strong>{{this.previewSummary.summary}}</strong>
-              {{#if this.previewSummary.usernames}}
-                <span class="crm-segment-editor__preview-users">
-                  {{this.previewSummary.usernames}}
-                  {{#if this.previewSummary.more}}
-                    {{i18n
-                      "salesforce.guided_sync.segments.preview_more"
-                      count=this.previewSummary.more
-                    }}
-                  {{/if}}
-                </span>
-              {{/if}}
-            {{else}}
-              <strong>{{i18n
-                  "salesforce.guided_sync.segments.preview_empty"
-                }}</strong>
-            {{/if}}
-            <span class="crm-segment-editor__description">{{i18n
-                "salesforce.guided_sync.segments.preview_help"
-              }}</span>
-          </div>
-        </section>
-
-        <section
-          class="crm-segment-editor__section"
-          aria-labelledby="crm-segment-group-title"
-        >
-          <h3 id="crm-segment-group-title">{{i18n
-              "salesforce.guided_sync.segments.group_title"
-            }}</h3>
-          <div class="crm-segment-editor__group-fields">
-            <form.Field
-              @format="full"
-              @name="sync_group"
-              @onSet={{this.setField}}
-              @title={{i18n "salesforce.guided_sync.segments.sync_group"}}
-              @type="checkbox"
-              as |field|
-            >
-              <field.Control />
-            </form.Field>
-            {{#if this.segment.sync_group}}
-              <form.Field
-                class="crm-segment-editor__group"
-                @format="full"
-                @helpText={{i18n "salesforce.guided_sync.segments.group_help"}}
-                @name="group_id"
-                @showOptional={{false}}
-                @title={{i18n "salesforce.guided_sync.segments.group"}}
-                @type="custom"
-                as |field|
-              >
-                <field.Control>
-                  <div class="crm-segment-editor__group-controls">
-                    <DMultiSelect
-                      @compareFn={{this.compareGroups}}
-                      @label={{i18n
-                        "salesforce.guided_sync.segments.choose_group"
-                      }}
-                      @loadFn={{this.findGroups}}
-                      @matchTriggerWidth={{true}}
-                      @onChange={{this.selectGroups}}
-                      @selection={{this.selectedGroups}}
-                    >
-                      <:selection as |group|>{{group.name}}</:selection>
-                      <:result as |group|>{{group.name}}</:result>
-                      <:footer as |menu|>
-                        <DButton
-                          class="btn-flat crm-segment-editor__create-group"
-                          data-test-create-group
-                          @action={{fn this.createGroup menu}}
-                          @icon="plus"
-                          @label="salesforce.guided_sync.create_group"
-                        />
-                      </:footer>
-                    </DMultiSelect>
-                  </div>
-                </field.Control>
-              </form.Field>
-              {{#if this.segment.group_id}}
-                <form.Field
-                  @format="full"
-                  @name="remove_unmatched"
-                  @onSet={{this.setField}}
-                  @title={{i18n
-                    "salesforce.guided_sync.segments.remove_unmatched"
-                  }}
-                  @type="checkbox"
-                  as |field|
-                >
-                  <field.Control />
-                </form.Field>
-              {{/if}}
-            {{/if}}
-          </div>
-        </section>
-
-        <section
-          class="crm-segment-editor__section"
-          aria-labelledby="crm-segment-flair-title"
-        >
-          <h3 id="crm-segment-flair-title">{{i18n
-              "salesforce.guided_sync.segments.flair_title"
-            }}</h3>
-          <div class="crm-segment-editor__group-fields">
-            <form.Field
-              @format="full"
-              @name="flair_enabled"
-              @onSet={{this.setField}}
-              @title={{i18n "salesforce.guided_sync.segments.show_flair"}}
-              @type="checkbox"
-              as |field|
-            >
-              <field.Control />
-            </form.Field>
-            {{#if this.segment.flair_enabled}}
-              <form.Field
-                class="crm-segment-editor__flair-text"
-                @format="large"
-                @helpText={{i18n
-                  "salesforce.guided_sync.segments.flair_text_help"
-                }}
-                @name="flair_text_property"
-                @onSet={{this.setField}}
-                @showOptional={{false}}
-                @title={{i18n "salesforce.guided_sync.segments.flair_text"}}
-                @type="select"
-                as |field|
-              >
-                <field.Control
-                  @includeNone={{true}}
-                  @nonePlaceholder={{i18n
-                    "salesforce.guided_sync.segments.flair_segment_name"
-                  }}
-                  as |select|
-                >
-                  {{#each this.properties key="id" as |property|}}
-                    <select.Option
-                      @value={{property.id}}
-                    >{{property.label}}</select.Option>
-                  {{/each}}
-                </field.Control>
-              </form.Field>
-              <form.Field
-                class="crm-segment-editor__flair-properties"
-                @format="full"
-                @helpText={{i18n
-                  "salesforce.guided_sync.segments.flair_properties_help"
-                }}
-                @name="flair_properties"
-                @showOptional={{false}}
-                @title={{i18n
-                  "salesforce.guided_sync.segments.flair_properties"
-                }}
-                @type="custom"
-                as |field|
-              >
-                <field.Control>
-                  <DMultiSelect
-                    @compareFn={{this.compareProperties}}
-                    @label={{i18n
-                      "salesforce.guided_sync.segments.choose_flair_properties"
-                    }}
-                    @loadFn={{this.findFlairProperties}}
-                    @matchTriggerWidth={{true}}
-                    @onChange={{this.selectFlairProperties}}
-                    @selection={{this.selectedFlairProperties}}
-                  >
-                    <:selection
-                      as |property|
-                    >{{property.shortLabel}}</:selection>
-                    <:result as |property|>
-                      <span class="crm-segment-editor__property-label">
-                        {{property.label}}
-                        <code>{{property.name}}</code>
-                      </span>
-                    </:result>
-                  </DMultiSelect>
-                </field.Control>
-              </form.Field>
-              <form.Field
-                class="crm-segment-editor__flair-groups"
-                @format="full"
-                @helpText={{i18n
-                  "salesforce.guided_sync.segments.flair_groups_help"
-                }}
-                @name="flair_group_ids"
-                @showOptional={{false}}
-                @title={{i18n "salesforce.guided_sync.segments.flair_groups"}}
-                @type="custom"
-                as |field|
-              >
-                <field.Control>
-                  <DMultiSelect
-                    @compareFn={{this.compareGroups}}
-                    @label={{i18n
-                      "salesforce.guided_sync.segments.choose_flair_groups"
-                    }}
-                    @loadFn={{this.findFlairGroups}}
-                    @matchTriggerWidth={{true}}
-                    @onChange={{this.selectFlairGroups}}
-                    @selection={{this.selectedFlairGroups}}
-                  >
-                    <:selection as |group|>{{group.name}}</:selection>
-                    <:result as |group|>{{group.name}}</:result>
-                  </DMultiSelect>
-                </field.Control>
-              </form.Field>
               <div
-                class="crm-segment-editor__flair-preview"
-                data-test-flair-preview
-              >
-                <span class="crm-segment-editor__description">{{i18n
-                    "salesforce.guided_sync.segments.flair_preview"
-                  }}</span>
-                <CrmFlair @flair={{this.flairPreview}} />
-              </div>
+                class="crm-segment-editor__preview-summary"
+              >{{this.previewSummary.summary}}</div>
+            {{else}}
+              <div class="crm-segment-editor__preview-placeholder">{{i18n
+                  "salesforce.guided_sync.segments.preview_empty"
+                }}</div>
             {{/if}}
           </div>
-        </section>
+        </form.Section>
+
+        <form.Section
+          @title={{i18n "salesforce.guided_sync.segments.outcomes_title"}}
+        >
+          <form.Field
+            @format="full"
+            @name="sync_group"
+            @onSet={{this.setField}}
+            @title={{i18n "salesforce.guided_sync.segments.sync_group"}}
+            @type="checkbox"
+            as |field|
+          >
+            <field.Control />
+          </form.Field>
+          {{#if this.segment.sync_group}}
+            <form.Field
+              @format="large"
+              @description={{i18n "salesforce.guided_sync.segments.group_help"}}
+              @name="group_id"
+              @showOptional={{false}}
+              @onSet={{this.selectGroup}}
+              @title={{i18n "salesforce.guided_sync.segments.group"}}
+              @type="menu"
+              as |field|
+            >
+              <field.Control @selection={{this.selectedGroupName}} as |menu|>
+                {{#if this.segment.group_id}}
+                  <menu.Item data-test-clear-group @value={{null}}>{{i18n
+                      "salesforce.guided_sync.segments.no_group"
+                    }}</menu.Item>
+                {{/if}}
+                {{#each this.syncGroups key="id" as |group|}}
+                  <menu.Item @value={{group.id}}>{{group.name}}</menu.Item>
+                {{/each}}
+                <menu.Divider />
+                <menu.Item
+                  data-test-create-group
+                  @action={{this.createGroup}}
+                  @icon="plus"
+                >{{i18n "salesforce.guided_sync.create_group"}}</menu.Item>
+              </field.Control>
+            </form.Field>
+            {{#if this.segment.group_id}}
+              <form.Field
+                @format="full"
+                @name="remove_unmatched"
+                @onSet={{this.setField}}
+                @title={{i18n
+                  "salesforce.guided_sync.segments.remove_unmatched"
+                }}
+                @type="checkbox"
+                as |field|
+              >
+                <field.Control />
+              </form.Field>
+            {{/if}}
+          {{/if}}
+          <form.Field
+            @format="full"
+            @name="flair_enabled"
+            @onSet={{this.setField}}
+            @title={{i18n "salesforce.guided_sync.segments.show_flair"}}
+            @type="checkbox"
+            as |field|
+          >
+            <field.Control />
+          </form.Field>
+          {{#if this.segment.flair_enabled}}
+            <form.Field
+              @format="large"
+              @description={{i18n
+                "salesforce.guided_sync.segments.flair_text_help"
+              }}
+              @name="flair_text_property"
+              @onSet={{this.setField}}
+              @showOptional={{false}}
+              @title={{i18n "salesforce.guided_sync.segments.flair_text"}}
+              @type="select"
+              as |field|
+            >
+              <field.Control
+                @includeNone={{true}}
+                @nonePlaceholder={{i18n
+                  "salesforce.guided_sync.segments.flair_segment_name"
+                }}
+                as |select|
+              >
+                {{#each this.properties key="id" as |property|}}
+                  <select.Option
+                    @value={{property.id}}
+                  >{{property.label}}</select.Option>
+                {{/each}}
+              </field.Control>
+            </form.Field>
+            <form.Field
+              @format="max"
+              @description={{i18n
+                "salesforce.guided_sync.segments.flair_properties_help"
+              }}
+              @name="flair_properties"
+              @showOptional={{false}}
+              @title={{i18n "salesforce.guided_sync.segments.flair_properties"}}
+              @type="custom"
+              as |field|
+            >
+              <field.Control>
+                <DMultiSelect
+                  @compareFn={{this.compareProperties}}
+                  @label={{i18n
+                    "salesforce.guided_sync.segments.choose_flair_properties"
+                  }}
+                  @loadFn={{this.findFlairProperties}}
+                  @matchTriggerWidth={{true}}
+                  @onChange={{this.selectFlairProperties}}
+                  @selection={{this.selectedFlairProperties}}
+                >
+                  <:selection as |property|>{{property.shortLabel}}</:selection>
+                  <:result as |property|>
+                    <span class="crm-segment-editor__property-label">
+                      {{property.label}}
+                      <code>{{property.name}}</code>
+                    </span>
+                  </:result>
+                </DMultiSelect>
+              </field.Control>
+            </form.Field>
+            <form.Field
+              @format="max"
+              @description={{i18n
+                "salesforce.guided_sync.segments.flair_groups_help"
+              }}
+              @name="flair_group_ids"
+              @showOptional={{false}}
+              @title={{i18n "salesforce.guided_sync.segments.flair_groups"}}
+              @type="custom"
+              as |field|
+            >
+              <field.Control>
+                <DMultiSelect
+                  @compareFn={{this.compareGroups}}
+                  @label={{i18n
+                    "salesforce.guided_sync.segments.choose_flair_groups"
+                  }}
+                  @loadFn={{this.findFlairGroups}}
+                  @matchTriggerWidth={{true}}
+                  @onChange={{this.selectFlairGroups}}
+                  @selection={{this.selectedFlairGroups}}
+                >
+                  <:selection as |group|>{{group.name}}</:selection>
+                  <:result as |group|>{{group.name}}</:result>
+                </DMultiSelect>
+              </field.Control>
+            </form.Field>
+            <div class="crm-segment-editor__preview" data-test-flair-preview>
+              <span class="crm-segment-editor__preview-label">{{i18n
+                  "salesforce.guided_sync.segments.preview_label"
+                }}</span>
+              <CrmFlair @flair={{this.flairPreview}} />
+            </div>
+          {{/if}}
+        </form.Section>
 
         <CrmEditorSaveBar
           @submitButton={{form.Submit}}

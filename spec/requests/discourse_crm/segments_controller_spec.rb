@@ -427,7 +427,7 @@ RSpec.describe DiscourseCrm::SegmentsController do
            as: :json
 
       expect(response.status).to eq(200)
-      expect(response.parsed_body).to eq("count" => 1, "total" => 1, "usernames" => [user.username])
+      expect(response.parsed_body).to eq("count" => 1, "total" => 1)
     end
 
     it "rejects malformed conditions with a 422" do

@@ -160,11 +160,7 @@ RSpec.describe DiscourseCrm::SegmentEvaluation do
       manual_user.update!(active: false)
       segment = Fabricate.build(:crm_segment, configuration:)
 
-      expect(described_class.preview(segment)).to eq(
-        count: 1,
-        total: 2,
-        usernames: [enterprise_user.username],
-      )
+      expect(described_class.preview(segment)).to eq(count: 1, total: 2)
     end
 
     it "counts only users linked through the segment's own pull" do
