@@ -3,18 +3,24 @@
 module PageObjects
   module Pages
     class SalesforceConfigurations < PageObjects::Pages::Base
+      NEW_MENU = ".salesforce-sync-configurations__new"
+
       def visit
         page.visit("/admin/plugins/discourse-salesforce/configurations")
         self
       end
 
       def start_pull
-        find("[data-test-pull-crm]").click
+        start_new("pull", "[data-test-pull-crm]")
+      end
+
+      def open_new_menu
+        find(NEW_MENU).click
         self
       end
 
       def has_pull_disabled?
-        has_css?("[data-test-pull-crm][disabled]")
+        has_css?('[data-test-new-option="pull"][disabled]')
       end
 
       def has_pull_object?(label)
@@ -39,7 +45,9 @@ module PageObjects
       end
 
       def choose_policy(property, value)
-        choose_menu_item("[data-test-mapping=\"#{property}\"] [data-name$=\".policy\"]", value)
+        PageObjects::Components::FormKitField.new(
+          "[data-test-mapping=\"#{property}\"] [data-name$=\".policy\"]",
+        ).select(value)
         self
       end
 
@@ -57,8 +65,8 @@ module PageObjects
         self
       end
 
-      def has_schedule?(label)
-        has_css?('[data-name="schedule"] .form-kit__control-menu-trigger', text: label)
+      def has_schedule?(value)
+        has_css?("[data-name=\"schedule\"] option[value=\"#{value}\"]:checked")
       end
 
       def save
@@ -75,6 +83,17 @@ module PageObjects
       def choose_menu_item(field, value)
         find("#{field} .form-kit__control-menu-trigger").click
         find(".form-kit__control-menu-item[data-value=\"#{value}\"] button").click
+      end
+
+      def start_new(option, landing_card)
+        entry = find("#{NEW_MENU}, #{landing_card}")
+        if entry.matches_css?(NEW_MENU, wait: 0)
+          entry.click
+          find("[data-test-new-option=\"#{option}\"]").click
+        else
+          entry.click
+        end
+        self
       end
 
       def open_configuration(name)
